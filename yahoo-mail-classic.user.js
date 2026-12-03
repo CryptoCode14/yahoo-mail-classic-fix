@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Yahoo Mail Classic Fix - Unread You Can Actually See + No Ads
 // @namespace    grandvalley.yahoomailfix
-// @version      3.8.6
-// @description  Makes unread mail unmistakable in light and dark mode: an Unread Style settings page inside Yahoo Settings (12 presets plus custom colours), a global accent colour that recolours Yahoo's purple chrome, a working Emails to Myself without Mail Plus, an unread-count badge on the Inbox icon, and ad/upsell cleanup. Works on mail.yahoo.com.
+// @version      3.9.4
+// @description  Makes unread mail unmistakable in light and dark mode: an Unread Style settings page inside Yahoo Settings (12 presets plus custom colours), a global accent colour that recolours Yahoo's purple chrome, a working Emails to Myself without Mail Plus, an unread-count badge on the Inbox icon, ad/upsell cleanup. Row size is left to Yahoo now - it ships its own three densities, so v3.9.4 removes the script's Row size controls. Works on mail.yahoo.com.
 // @author       Westin Kropf
 // @match        https://mail.yahoo.com/*
 // @match        https://*.mail.yahoo.com/*
@@ -2385,7 +2385,7 @@
     if (barIn) barIn.value = gvHexRgb(c.bar) ? c.bar : '#a78bfa';
     if (barT) barT.checked = !!c.useBar;
     if (dotT) dotT.checked = !!c.useDot;
-    page.querySelectorAll('.gv-seg button').forEach((b) => {
+    page.querySelectorAll('.gv-seg button[data-gv-text]').forEach((b) => {
       b.classList.toggle('gv-on', b.getAttribute('data-gv-text') === c.text);
     });
     const accIn = page.querySelector('#gv-a-color');
@@ -2427,10 +2427,10 @@
       gvSettings.custom.useDot = e.target.checked;
       gvCustomTouched();
     });
-    page.querySelectorAll('.gv-seg button').forEach((b) => {
+    page.querySelectorAll('.gv-seg button[data-gv-text]').forEach((b) => {
       b.addEventListener('click', () => {
         gvSettings.custom.text = b.getAttribute('data-gv-text');
-        touchCustom();
+        gvCustomTouched();
       });
     });
     const accIn = page.querySelector('#gv-a-color');
