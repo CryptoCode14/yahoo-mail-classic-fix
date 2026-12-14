@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Yahoo Mail Classic Fix - Unread You Can Actually See + No Ads
 // @namespace    grandvalley.yahoomailfix
-// @version      3.9.5
+// @version      3.9.6
 // @description  Makes unread mail unmistakable in light and dark mode: an Unread Style settings page inside Yahoo Settings (12 presets plus custom colours), a global accent colour that recolours Yahoo's purple chrome, a working Emails to Myself without Mail Plus, an unread-count badge on the Inbox icon, ad/upsell cleanup. Row size is left to Yahoo now - it ships its own three densities, so v3.9.4 removes the script's Row size controls. Works on mail.yahoo.com.
 // @author       Westin Kropf
 // @match        https://mail.yahoo.com/*
@@ -482,9 +482,13 @@
     return false;
   }
 
-  // 1b) Yahoo's own unread dot. Present + visible = unread.
-  // Present + hidden = read, and that verdict is final - it is the
-  // signal Yahoo itself paints, so it outranks bold heuristics.
+  // 1b) Yahoo's own unread dot. The indicator element exists on
+  // read rows too, as a HOLLOW ring; unread is a FILLED dot.
+  // Present + filled = unread. Present + hollow/hidden = read,
+  // and that verdict is final - it is the signal Yahoo itself
+  // paints, so it outranks bold heuristics. (v3.9.6, from
+  // Westin's screenshot: a read row with a hollow ring and
+  // regular-weight text was still wearing the unread banner.)
   function indicatorState(row) {
     const ind = row.querySelector('[data-test-id="unread-indicator"]');
     if (!ind) return null;
@@ -492,7 +496,18 @@
     const cs = getComputedStyle(ind);
     if (r.width === 0 || r.height === 0 || cs.display === 'none' ||
         cs.visibility === 'hidden' || +cs.opacity === 0) return false;
-    return true;
+    // Filled = some part of the indicator paints an opaque
+    // background. A hollow ring paints only a border.
+    const parts = [ind].concat(Array.from(ind.querySelectorAll('*')));
+    for (const el of parts) {
+      const bg = getComputedStyle(el).backgroundColor || '';
+      const m = bg.match(/rgba?\(([^)]+)\)/);
+      if (!m) continue;
+      const ch = m[1].split(',').map((x) => parseFloat(x));
+      const alpha = ch.length > 3 ? ch[3] : 1;
+      if (alpha > 0.5) return true;
+    }
+    return false;
   }
 
   // 2) Core-field bold: sample leaf text elements with real text (>= 4
@@ -585,9 +600,15 @@
   function isUnreadRow(row) {
     const ind = indicatorState(row);
     if (ind !== null) return ind;
-    if (descriptorSaysUnread(row)) return true;
     const b = boldMajority(row);
-    if (b !== null) return b;
+    if (b === true) return true;
+    if (b === false) {
+      // Core fields sampled and not bold: Yahoo paints genuine
+      // unread sender+subject+time bold, so a descriptor or dot
+      // heuristic must not override regular-weight text.
+      return false;
+    }
+    if (descriptorSaysUnread(row)) return true;
     return visibleDot(row);
   }
 
