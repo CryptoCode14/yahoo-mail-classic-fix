@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Yahoo Mail Classic Fix - Unread You Can Actually See + No Ads
 // @namespace    grandvalley.yahoomailfix
-// @version      3.9.6
+// @version      3.9.7
 // @description  Makes unread mail unmistakable in light and dark mode: an Unread Style settings page inside Yahoo Settings (12 presets plus custom colours), a global accent colour that recolours Yahoo's purple chrome, a working Emails to Myself without Mail Plus, an unread-count badge on the Inbox icon, ad/upsell cleanup. Row size is left to Yahoo now - it ships its own three densities, so v3.9.4 removes the script's Row size controls. Works on mail.yahoo.com.
 // @author       Westin Kropf
 // @match        https://mail.yahoo.com/*
@@ -490,6 +490,19 @@
   // Westin's screenshot: a read row with a hollow ring and
   // regular-weight text was still wearing the unread banner.)
   function indicatorState(row) {
+    // Strip our own classes first: our CSS paints the dot accent
+    // inside .gv-unread, which self-poisoned v3.9.6 (once tagged
+    // unread, a hollow ring measured "filled" forever).
+    const hadU = row.classList.contains('gv-unread');
+    const hadR = row.classList.contains('gv-read');
+    row.classList.remove('gv-unread', 'gv-read');
+    try { return indicatorStateInner(row); }
+    finally {
+      if (hadU) row.classList.add('gv-unread');
+      if (hadR) row.classList.add('gv-read');
+    }
+  }
+  function indicatorStateInner(row) {
     const ind = row.querySelector('[data-test-id="unread-indicator"]');
     if (!ind) return null;
     const r = ind.getBoundingClientRect();
@@ -498,7 +511,8 @@
         cs.visibility === 'hidden' || +cs.opacity === 0) return false;
     // Filled = some part of the indicator paints an opaque
     // background. A hollow ring paints only a border.
-    const parts = [ind].concat(Array.from(ind.querySelectorAll('*')));
+    const parts = [ind].concat(Array.from(ind.querySelectorAll('*')))
+      .filter((el) => !el.children.length && !(el.textContent || '').trim());
     for (const el of parts) {
       const bg = getComputedStyle(el).backgroundColor || '';
       const m = bg.match(/rgba?\(([^)]+)\)/);
@@ -598,16 +612,16 @@
   }
 
   function isUnreadRow(row) {
+    // v3.9.7: bold core text is the ground truth. Yahoo paints
+    // genuine unread sender+subject+time bold and read rows
+    // regular; every dot/descriptor heuristic has produced a
+    // false-unread class of its own, so they only break ties
+    // when bold sampling cannot decide. Read = plain, uncolored.
     const ind = indicatorState(row);
-    if (ind !== null) return ind;
+    if (ind === false) return false; // hollow/hidden ring = read
     const b = boldMajority(row);
-    if (b === true) return true;
-    if (b === false) {
-      // Core fields sampled and not bold: Yahoo paints genuine
-      // unread sender+subject+time bold, so a descriptor or dot
-      // heuristic must not override regular-weight text.
-      return false;
-    }
+    if (b !== null) return b;
+    if (ind === true) return true;
     if (descriptorSaysUnread(row)) return true;
     return visibleDot(row);
   }
