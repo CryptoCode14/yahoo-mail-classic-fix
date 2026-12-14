@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Yahoo Mail Classic Fix - Unread You Can Actually See + No Ads
 // @namespace    grandvalley.yahoomailfix
-// @version      3.9.4
+// @version      3.9.5
 // @description  Makes unread mail unmistakable in light and dark mode: an Unread Style settings page inside Yahoo Settings (12 presets plus custom colours), a global accent colour that recolours Yahoo's purple chrome, a working Emails to Myself without Mail Plus, an unread-count badge on the Inbox icon, ad/upsell cleanup. Row size is left to Yahoo now - it ships its own three densities, so v3.9.4 removes the script's Row size controls. Works on mail.yahoo.com.
 // @author       Westin Kropf
 // @match        https://mail.yahoo.com/*
@@ -462,20 +462,37 @@
   //    Short labels are actions ("Mark as unread" is 14 chars) and are
   //    ignored on purpose.
   function descriptorSaysUnread(row) {
+    // v3.9.5: "unread" must be its own comma-delimited segment of the
+    // descriptor (Yahoo appends it as a state segment), never a word
+    // inside the subject/snippet - that painted read mail unread.
     const candidates = [row];
     row.querySelectorAll('[aria-label]').forEach((el) => {
       const label = el.getAttribute('aria-label') || '';
-      if (label.length > 40) candidates.push(el); // describes a message, not a button
+      if (label.length > 40) candidates.push(el);
     });
     for (const el of candidates) {
       const label = el.getAttribute && (el.getAttribute('aria-label') || '');
       if (!label || /mark as/i.test(label)) continue;
-      if (/^\s*unread\b/i.test(label)) return true;
-      if (/,\s*unread[.,\s]/i.test(label)) return true;
+      const segments = label.split(',').map((x) => x.trim().toLowerCase().replace(/\.$/, ''));
+      if (segments.includes('read')) continue; // explicit read state wins
+      if (segments.includes('unread')) return true;
       const tid = el.getAttribute && (el.getAttribute('data-test-id') || '');
-      if (/(^|[-_])unread([-_]|$)/i.test(tid)) return true;
+      if (el === row && /(^|[-_])unread([-_]|$)/i.test(tid)) return true;
     }
     return false;
+  }
+
+  // 1b) Yahoo's own unread dot. Present + visible = unread.
+  // Present + hidden = read, and that verdict is final - it is the
+  // signal Yahoo itself paints, so it outranks bold heuristics.
+  function indicatorState(row) {
+    const ind = row.querySelector('[data-test-id="unread-indicator"]');
+    if (!ind) return null;
+    const r = ind.getBoundingClientRect();
+    const cs = getComputedStyle(ind);
+    if (r.width === 0 || r.height === 0 || cs.display === 'none' ||
+        cs.visibility === 'hidden' || +cs.opacity === 0) return false;
+    return true;
   }
 
   // 2) Core-field bold: sample leaf text elements with real text (>= 4
@@ -535,10 +552,14 @@
       .sort((a, b) => a.left - b.left)[0];
     if (senderLeaf) core.add(senderLeaf);
 
-    if ([...core].some((s) => s.bold)) return true;
+    // v3.9.5: ANY one bold core leaf used to mark the row unread.
+    // Yahoo bolds single tokens in read rows too (sender, time, chip),
+    // so require at least two core fields bold - stock unread bolds
+    // sender AND subject AND time together.
+    if ([...core].filter((s) => s.bold).length >= 2) return true;
     // Secondary: almost everything sampled is bold.
     const boldCount = sampled.filter((s) => s.bold).length;
-    if (boldCount / sampled.length >= 0.66) return true;
+    if (sampled.length >= 6 && boldCount / sampled.length >= 0.75) return true;
     return false;
   }
 
@@ -546,11 +567,15 @@
   function visibleDot(row) {
     const rowR = row.getBoundingClientRect();
     for (const el of row.querySelectorAll('span, div, i, svg')) {
+      if (el.closest('.gv-badge, .gv-row-chip, .gv-row-chip-light')) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 4 || r.width > 16 || r.height < 4 || r.height > 16) continue;
-      if (r.left - rowR.left > 80) continue;
+      if (Math.abs(r.width - r.height) > 2) continue; // dot, not a pill/avatar
+      if (r.left - rowR.left > 48) continue;
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+      const radius = parseFloat(cs.borderRadius) || 0;
+      if (radius < r.width / 2 - 1 && !/%/.test(cs.borderRadius)) continue; // round only
       const bg = cs.backgroundColor;
       if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return true;
     }
@@ -558,6 +583,8 @@
   }
 
   function isUnreadRow(row) {
+    const ind = indicatorState(row);
+    if (ind !== null) return ind;
     if (descriptorSaysUnread(row)) return true;
     const b = boldMajority(row);
     if (b !== null) return b;
@@ -2590,9 +2617,24 @@
   if (document.readyState !== 'loading') schedule();
   if (CONFIG.observeChanges) {
     const startObserver = () => {
-      new MutationObserver(schedule).observe(document.documentElement, {
+      new MutationObserver((muts) => {
+        // Our own tagging flips gv- classes on rows; without this guard
+        // every scan re-triggers itself through the class filter.
+        // A batch counts as ours only if every class diff is gv- only,
+        // so Yahoo's own read-state class flips still schedule a scan.
+        const onlyOurs = muts.every((m) => {
+          if (m.type !== 'attributes' || m.attributeName !== 'class') return false;
+          const before = new Set((m.oldValue || '').split(/\s+/).filter(Boolean));
+          const after = new Set((m.target.className || '').toString().split(/\s+/).filter(Boolean));
+          const diff = [...before].filter((c) => !after.has(c))
+            .concat([...after].filter((c) => !before.has(c)));
+          return diff.length > 0 && diff.every((c) => c.startsWith('gv-'));
+        });
+        if (!onlyOurs) schedule();
+      }).observe(document.documentElement, {
         childList: true, subtree: true,
-        attributes: true, attributeFilter: ['class', 'data-theme', 'style'],
+        attributes: true, attributeOldValue: true,
+        attributeFilter: ['class', 'data-theme', 'style'],
       });
     };
     if (document.body) startObserver();
